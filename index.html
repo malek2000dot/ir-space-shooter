@@ -1,0 +1,264 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#050818">
+<link rel="manifest" href="manifest.json">
+<title>IR Space Shooter</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#050818;color:white;
+font-family:Arial;overflow:hidden}
+#app{height:100dvh;max-width:480px;margin:auto;
+display:flex;flex-direction:column;align-items:center;
+padding:5px;gap:5px}
+h3{margin:4px;color:#00d9ff}
+video{height:85px;width:150px;
+object-fit:contain;border-radius:10px;background:#202538}
+#hud{font-size:13px;padding:5px}
+#field{position:relative;width:100%;flex:1;min-height:0}
+canvas{width:100%;height:100%;touch-action:none}
+#status{font-size:12px}
+#menu{position:absolute;inset:0;background:#050818ee;
+display:flex;flex-direction:column;align-items:center;
+justify-content:center;gap:10px}
+h1{font-size:25px;margin:5px}
+button{width:80%;max-width:250px;border:0;
+border-radius:12px;padding:14px;font-size:18px;
+font-weight:bold;color:white;background:#167da0}
+.easy{background:#16894b}
+.medium{background:#bb8500}
+.hard{background:#c82246}
+</style>
+</head>
+<body>
+<div id="app">
+<h3>IR SPACE SHOOTER</h3>
+<video id="video" autoplay playsinline muted></video>
+<div id="hud"></div>
+<div id="field">
+<canvas id="game" width="360" height="420"></canvas>
+<div id="menu"></div>
+</div>
+<div id="status">Camera OFF</div>
+</div>
+<script>
+const g=document.getElementById('game');
+const ctx=g.getContext('2d');
+const v=document.getElementById('video');
+const menu=document.getElementById('menu');
+const hud=document.getElementById('hud');
+const st=document.getElementById('status');
+
+const scan=document.createElement('canvas');
+scan.width=160;scan.height=120;
+const sc=scan.getContext('2d',{willReadFrequently:true});
+
+const modes={
+ EASY:{interval:1500,speed:65},
+ MEDIUM:{interval:900,speed:100},
+ HARD:{interval:300,speed:160}
+};
+
+let mode='MEDIUM';
+let x=180,score=0,lives=3,level=1;
+let bullets=[],enemies=[],stars=[];
+let running=false,camOn=false,starting=false;
+let lastShot=0,lastIR=0,spawn=0,previous=0;
+let records={EASY:0,MEDIUM:0,HARD:0};
+
+try{
+ Object.assign(records,JSON.parse(
+ localStorage.getItem('irRecords')||'{}'));
+}catch(e){}
+
+for(let i=0;i<70;i++){
+ stars.push({x:Math.random()*360,y:Math.random()*420});
+}
+
+function showMenu(){
+ running=false;
+ menu.style.display='flex';
+ menu.innerHTML=`
+ <h1 style="color:#00d9ff">SPACE SHOOTER</h1>
+ <p>SELECT DIFFICULTY</p>
+ <button class="easy" onclick="restart('EASY')">EASY</button>
+ <button class="medium" onclick="restart('MEDIUM')">MEDIUM</button>
+ <button class="hard" onclick="restart('HARD')">HARD</button>
+ `;
+}
+
+function shoot(){
+ if(!running||Date.now()-lastShot<230)return;
+ lastShot=Date.now();
+ bullets.push({x:x,y:350});
+}
+
+async function camera(){
+ if(camOn)return true;
+ try{
+ v.srcObject=await navigator.mediaDevices.getUserMedia({
+ video:{facingMode:'user'},audio:false
+ });
+ await v.play();
+ camOn=true;
+
+ setInterval(()=>{
+ if(v.readyState<2)return;
+ sc.drawImage(v,0,0,160,120);
+ const d=sc.getImageData(0,0,160,120).data;
+ let hits=0;
+ for(let i=0;i<d.length;i+=4){
+ let r=d[i],gr=d[i+1],b=d[i+2];
+ if(r>195&&b>195&&r-gr>50&&b-gr>50)hits++;
+ }
+ if(hits>=2&&hits<100){
+ lastIR=Date.now();
+ shoot();
+ }
+ const active=Date.now()-lastIR<400;
+ st.innerText=active?'⚡ IR SIGNAL':'● IR READY';
+ st.style.color=active?'#00ff88':'#aaaaaa';
+ },35);
+ return true;
+ }catch(e){
+ st.innerText='Camera: '+e.message;
+ return false;
+ }
+}
+
+function move(e){
+ if(!running)return;
+ const r=g.getBoundingClientRect();
+ x=Math.max(20,Math.min(340,
+ (e.clientX-r.left)*360/r.width));
+}
+
+g.addEventListener('pointerdown',e=>{
+ g.setPointerCapture(e.pointerId);
+ move(e);
+});
+g.addEventListener('pointermove',e=>{
+ if(g.hasPointerCapture(e.pointerId))move(e);
+});
+
+async function restart(selected){
+ if(starting)return;
+ starting=true;
+ const ready=await camera();
+ starting=false;
+ if(!ready)return;
+ mode=selected;
+ score=0;lives=3;level=1;
+ x=180;spawn=0;lastShot=0;
+ bullets=[];enemies=[];
+ running=true;
+ menu.style.display='none';
+}
+
+function gameOver(){
+ running=false;
+ records[mode]=Math.max(records[mode],score);
+ try{
+ localStorage.setItem('irRecords',JSON.stringify(records));
+ }catch(e){}
+ menu.innerHTML=`
+ <h1 style="color:#ff3355">GAME OVER</h1>
+ <p>${mode}</p>
+ <h2>SCORE: ${score}</h2>
+ <p>RECORD: ${records[mode]}</p>
+ <button onclick="restart(mode)">PLAY AGAIN</button>
+ <button onclick="showMenu()">CHANGE DIFFICULTY</button>
+ `;
+ menu.style.display='flex';
+}
+
+function loop(t){
+ const dt=previous?Math.min((t-previous)/1000,0.05):0;
+ previous=t;
+ ctx.fillStyle='#030512';
+ ctx.fillRect(0,0,360,420);
+
+ ctx.fillStyle='white';
+ for(const s of stars){
+ s.y=(s.y+60*dt)%420;
+ ctx.fillRect(s.x,s.y,1,2);
+ }
+
+ if(running){
+ level=1+Math.floor(score/100);
+ spawn+=dt*1000;
+ const interval=Math.max(150,
+ modes[mode].interval/(1+(level-1)*0.08));
+
+ if(spawn>=interval){
+ enemies.push({x:20+Math.random()*320,y:-20});
+ spawn-=interval;
+ }
+
+ for(const b of bullets)b.y-=420*dt;
+ for(const e of enemies){
+ e.y+=(modes[mode].speed+(level-1)*8)*dt;
+ }
+
+ for(const e of enemies){
+ for(const b of bullets){
+ if(!e.dead&&!b.dead&&
+ Math.abs(e.x-b.x)<20&&Math.abs(e.y-b.y)<20){
+ e.dead=true;b.dead=true;score+=10;
+ }
+ }
+ if(!e.dead&&e.y>390){
+ e.dead=true;lives--;
+ }
+ }
+ bullets=bullets.filter(b=>!b.dead&&b.y>0);
+ enemies=enemies.filter(e=>!e.dead);
+ if(lives<=0)gameOver();
+ }
+
+ ctx.shadowBlur=12;
+ ctx.shadowColor='#00d9ff';
+ ctx.fillStyle='#00d9ff';
+ ctx.beginPath();
+ ctx.moveTo(x,350);
+ ctx.lineTo(x-20,395);
+ ctx.lineTo(x,385);
+ ctx.lineTo(x+20,395);
+ ctx.closePath();
+ ctx.fill();
+
+ ctx.shadowColor='#ff9900';
+ ctx.fillStyle='#ff9900';
+ ctx.fillRect(x-5,392,10,12);
+
+ ctx.shadowColor='#00ff88';
+ ctx.fillStyle='#00ff88';
+ for(const b of bullets){
+ ctx.fillRect(b.x-2,b.y,4,15);
+ }
+
+ ctx.shadowBlur=0;
+ ctx.font='30px Arial';
+ ctx.textAlign='center';
+ for(const e of enemies){
+ ctx.fillText('👾',e.x,e.y);
+ }
+
+ hud.innerText=mode+' | SCORE '+score+
+ ' | '+'❤️'.repeat(Math.max(0,lives))+' | LVL '+level;
+
+ requestAnimationFrame(loop);
+}
+
+showMenu();
+requestAnimationFrame(loop);
+
+if('serviceWorker' in navigator){
+ navigator.serviceWorker.register('./sw.js').catch(()=>{});
+}
+</script>
+</body>
+</html>
